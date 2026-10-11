@@ -28,7 +28,8 @@ def probe(path):
 
 def font_path():
     custom = os.environ.get("NEWS_CHINESE_FONT")
-    choices = [custom, "/System/Library/Fonts/PingFang.ttc", "C:/Windows/Fonts/msyh.ttc",
+    choices = [custom, "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+               "/System/Library/Fonts/STHeiti Medium.ttc", "C:/Windows/Fonts/msyh.ttc",
                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]
     for p in choices:
         if p and Path(p).is_file():
@@ -170,7 +171,8 @@ def produce(job):
     report = technical_qc(video, timeline)
     report.update(video_relative=str(video.relative_to(HOME / "data" / "artifacts")), video_path=str(video),
                   timeline_path=str(root / "timeline.json"), tts_provider=provider, source_screenshot=shot_status,
-                  sha256=hashlib.sha256(video.read_bytes()).hexdigest(), public_rights_cleared=shot_status == "missing",
+                  sha256=hashlib.sha256(video.read_bytes()).hexdigest(),
+                  public_rights_cleared=all(x["rights"] == "owned_graphic" for x in timeline),
                   limitations=["已做逐句时间对齐；未使用ASR复核发音", "QC员工未直接听音频；老板仍需观看", "官方截图仅供内部审阅，不能直接公开发布"])
     (root / "technical-qc.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     return report

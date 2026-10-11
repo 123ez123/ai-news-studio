@@ -1,0 +1,15 @@
+{
+  "company_id": "ai-news-studio",
+  "name": "AI 资讯媒体公司",
+  "port": 8787,
+  "paperclip_port": 3188,
+  "hermes_executable": "hermes",
+  "max_calls_per_job": 24,
+  "concurrency": 2,
+  "retries": 1,
+  "timeout_seconds": 240,
+  "max_daily_model_calls": 40,
+  "paid_api_enabled": false,
+  "daily_discovery_enabled": false,
+  "daily_discovery_hour": 9
+}

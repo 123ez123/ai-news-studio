@@ -213,6 +213,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(db.get_job(job))
             if path == "/api/advance":
                 return self.send_json(launch(job), 202)
+            if path == "/api/resume":
+                db.resume_paused(job)
+                return self.send_json(db.get_job(job))
             if path == "/api/publish-dry-run":
                 return self.send_json(db.publish_check(job))
             if path == "/api/operations-test":

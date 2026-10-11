@@ -1,0 +1,20 @@
+{
+  "adapterType": "hermes_local",
+  "adapterConfig": {
+    "hermesCommand": "PLACEHOLDER_REPO/scripts/hermes_employee",
+    "model": "gpt-6.1-sol",
+    "provider": "openai-codex",
+    "quiet": true,
+    "maxTurns": 8,
+    "timeoutSec": 240,
+    "persistSession": true,
+    "toolsets": "news",
+    "env": {
+      "NEWS_EMPLOYEE": "news-editor",
+      "NEWS_STUDIO_HOME": "PLACEHOLDER_COMPANY",
+      "HERMES_HOME": "PLACEHOLDER_COMPANY/hermes/profiles/news-editor"
+    }
+  },
+  "runtimeConfig": {"heartbeat": {"enabled": false, "wakeOnDemand": false, "maxConcurrentRuns": 1}},
+  "gateway_alternative": {"enabled": false, "adapterType": "hermes_gateway", "reason": "本次采用已实测本机适配器；不启动或替换原微信gateway"}
+}

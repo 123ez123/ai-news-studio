@@ -22,7 +22,8 @@ def main():
     if os.environ.get("HERMES_HOME") != str(profile):
         raise PermissionError("Profile 不匹配，拒绝默认员工回退")
     with db.connect() as c:
-        run = c.execute("SELECT * FROM runs WHERE employee=? AND status='running' ORDER BY rowid DESC LIMIT 1", (employee,)).fetchone()
+        issue = os.environ.get("PAPERCLIP_TASK_ID", "")
+        run = c.execute("SELECT * FROM runs WHERE employee=? AND issue_id=? AND status='running'", (employee, issue)).fetchone()
         if run is None:
             raise PermissionError("无经过公司调度的任务，拒绝执行")
         token = secrets.token_urlsafe(32)
@@ -45,23 +46,8 @@ def main():
     command = [executable] + args
     isolation = "application-tools-only"
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
-        # macOS 对员工进程增加文件权限限制：旧 Hermes 配置、别的公司及本公司老板数据库均不可读。
-        reads = ["/System", "/Library", "/usr", "/bin", "/sbin", "/opt", "/dev", "/private/etc", "/private/var/db", "/Applications",
-                 str(Path.home() / ".hermes" / "hermes-agent"), str(CODE), str(profile), str(HOME / "workspaces" / employee),
-                 str(Path.home() / ".local" / "bin"), str(Path.home() / ".local" / "share" / "uv"), str(Path.home() / ".cache" / "uv"), "/private/tmp"]
-        # 允许系统运行依赖，逐项禁止旧Hermes私有目录、其他员工及业务/老板数据。
-        # 这不是整台电脑的最小权限容器；可调用工具另由任务凭证白名单约束。
-        policy = '(version 1)\n(allow default)\n'
-        protected = [HOME / "data", HOME / "runtime"]
-        old_root = Path.home() / ".hermes"
-        protected += [x for x in old_root.iterdir() if x.name != "hermes-agent"]
-        protected += [x for x in (HOME / "hermes" / "profiles").iterdir() if x != profile]
-        protected += [x for x in HOME.parent.iterdir() if x != HOME]
-        for p in protected:
-            policy += f'(deny file-read* file-write* (subpath {json.dumps(str(p))}))\n'
-        policy += f'(deny file-write* (subpath {json.dumps(str(CODE))}))\n'
-        policy_file = profile / "employee.sb"
-        policy_file.write_text(policy)
+        from studio.isolation import policy_for
+        policy_file = policy_for(employee)
         command = ["/usr/bin/sandbox-exec", "-f", str(policy_file)] + command
         isolation = "macOS-sandbox-exec+scoped-tools"
     db.event(run["job"], employee, "identity", {"profile": str(profile), "issue_id": run["issue_id"],

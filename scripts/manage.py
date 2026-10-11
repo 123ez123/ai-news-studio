@@ -215,10 +215,13 @@ def open_dashboard():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["doctor", "init", "setup", "start", "stop", "open", "provision", "backup", "restore", "verify-old", "empty-company", "e2e", "enable-daily", "archive", "inspect", "sandbox-test"])
+    parser.add_argument("action", choices=["doctor", "init", "setup", "start", "stop", "open", "provision", "backup", "restore", "import-archive", "verify-old", "empty-company", "e2e", "enable-daily", "archive", "inspect", "sandbox-test", "requeue"])
     parser.add_argument("--share-existing-model-login", action="store_true")
     parser.add_argument("--destination")
     parser.add_argument("--file")
+    parser.add_argument("--key-file")
+    parser.add_argument("--job")
+    parser.add_argument("--stage")
     args = parser.parse_args()
     if args.action == "doctor":
         doctor()
@@ -234,10 +237,41 @@ def main():
                 print("无可读日志")
     elif args.action == "sandbox-test":
         profile = HOME / "hermes" / "profiles" / "news-editor"
-        policy = profile / "employee.sb"
+        from studio.isolation import policy_for
+        policy = policy_for("news-editor")
         cfg = json.loads((HOME / "company.json").read_text())
-        r = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(policy), cfg["hermes_executable"], "--version"], capture_output=True, text=True, env={**os.environ, "HERMES_HOME": str(profile)})
-        print("sandbox hermes:", r.returncode, r.stdout, r.stderr)
+        if sys.platform != "darwin" or not policy.exists():
+            raise RuntimeError("本机没有可验证的macOS员工沙盒策略，不能声称进程隔离通过")
+        command = ["/usr/bin/sandbox-exec", "-f", str(policy)]
+        checks = {}
+        targets = {"old_hermes_denied": Path.home() / ".hermes" / "config.yaml",
+                   "other_employee_denied": HOME / "hermes" / "profiles" / "news-writer" / "SOUL.md",
+                   "boss_token_denied": HOME / "runtime" / "owner.token",
+                   "second_company_denied": HOME.parent / "empty-test-company" / "company.json"}
+        for key, target in targets.items():
+            if not target.exists():
+                raise FileNotFoundError("隔离验证对象缺失：" + str(target))
+            # 只报告访问是否拒绝，即使测试失败也不输出私人内容。
+            checks[key] = subprocess.run(command + ["/bin/cat", str(target)], capture_output=True).returncode != 0
+        checks["own_profile_readable"] = subprocess.run(command + ["/bin/cat", str(profile / "SOUL.md")], capture_output=True).returncode == 0
+        checks["hermes_executable_runs"] = subprocess.run(command + [cfg["hermes_executable"], "--version"], capture_output=True, env={**os.environ, "HERMES_HOME": str(profile)}).returncode == 0
+        report = {"checks": checks, "passed": all(checks.values()), "boundary": "macOS进程限制+任务工具权限；不是完整容器，网络访问未隔离"}
+        (HOME / "data" / "isolation-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps(report, ensure_ascii=False))
+        if not report["passed"]:
+            raise RuntimeError("实际跨公司隔离验证失败")
+    elif args.action == "requeue":
+        from studio import db, paperclip
+        db.get_job(args.job)
+        with db.connect() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE job=? AND stage=?", (args.job, args.stage)).fetchone()
+            if row is None or row["status"] == "running":
+                raise ValueError("任务不存在或正在执行，不能返工")
+            conn.execute("UPDATE runs SET stage=stage||? WHERE id=?", ("_rework_" + row["id"][:8], row["id"]))
+        paperclip.api("PATCH", f"/issues/{row['issue_id']}", {"status": "in_review"})
+        paperclip.api("POST", f"/issues/{row['issue_id']}/comments", {"body": "[技术返工] 已修复上下文读取，旧产物与日志保留；需要员工重新读取完整输入后提交。"})
+        db.event(args.job, "system", "technical_rework", {"stage": args.stage, "previous_run": row["id"]})
+        print("已生成可追踪的返工：", args.stage)
     elif args.action == "init":
         init(args.share_existing_model_login)
     elif args.action == "setup":
@@ -256,7 +290,10 @@ def main():
         print(backup())
     elif args.action == "restore":
         from studio.backup import restore
-        print(restore(Path(args.file), Path(args.destination)))
+        print(restore(Path(args.file), Path(args.destination), args.key_file))
+    elif args.action == "import-archive":
+        from studio.backup import import_paperclip_archive
+        print(import_paperclip_archive())
     elif args.action == "verify-old":
         before = json.loads(Path(args.file).read_text())
         changed = [p for p, h in before.items() if not Path(p).exists() or hashlib.sha256(Path(p).read_bytes()).hexdigest() != h]

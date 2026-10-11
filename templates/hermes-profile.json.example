@@ -1,0 +1,15 @@
+{
+  "model": {"default": "gpt-6.1-sol", "provider": "openai-codex", "max_tokens": 2400},
+  "agent": {"max_turns": 8, "reasoning_effort": "low"},
+  "toolsets": ["news"],
+  "platform_toolsets": {"cli": ["news"]},
+  "memory": {"memory_enabled": true, "user_profile_enabled": false},
+  "mcp_servers": {
+    "news": {
+      "command": "PLACEHOLDER_PYTHON",
+      "args": ["PLACEHOLDER_REPO/studio/mcp_employee.py"],
+      "protocol": "legacy",
+      "env": {"NEWS_STUDIO_PORT": "8787", "NEWS_CAPABILITY": "EPHEMERAL_TASK_TOKEN"}
+    }
+  }
+}

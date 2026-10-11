@@ -56,7 +56,39 @@ def migrate():
         CREATE TABLE IF NOT EXISTS capabilities(
           token_hash TEXT PRIMARY KEY, job TEXT, employee TEXT,
           run_id TEXT, expires REAL);
+        CREATE TABLE IF NOT EXISTS model_call_log(
+          id TEXT PRIMARY KEY, job TEXT, employee TEXT, stage TEXT, created TEXT);
         """)
+        if not c.execute("SELECT 1 FROM schema_version WHERE version=2").fetchone():
+            # 老版本已消耗的调度额度也迁入账本，失败尝试不能因任务重建而消失。
+            for job in c.execute("SELECT id,model_calls,created FROM jobs").fetchall():
+                for index in range(job["model_calls"]):
+                    c.execute("INSERT OR IGNORE INTO model_call_log VALUES(?,?,?,?,?)",
+                              (f"legacy-{job['id']}-{index}", job["id"], "legacy", "legacy", job["created"]))
+            c.execute("INSERT INTO schema_version VALUES(2)")
+
+
+def reserve_call(job, employee, stage, config):
+    """事务内先预留额度，两个并发员工不能同时越过剩余的一次调用预算。"""
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        today = c.execute("SELECT COUNT(*) FROM model_call_log WHERE substr(created,1,10)=substr(?,1,10)", (now(),)).fetchone()[0]
+        row = c.execute("SELECT model_calls FROM jobs WHERE id=?", (job,)).fetchone()
+        if today >= config["max_daily_model_calls"] or row[0] >= config["max_calls_per_job"]:
+            raise RuntimeError("模型调用预算已用完；失败调度也计入上限")
+        c.execute("INSERT INTO model_call_log VALUES(?,?,?,?,?)", (uuid.uuid4().hex, job, employee, stage, now()))
+        c.execute("UPDATE jobs SET model_calls=model_calls+1 WHERE id=?", (job,))
+
+
+def resume_paused(job):
+    with connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT phase FROM jobs WHERE id=?", (job,)).fetchone()
+        approval = c.execute("SELECT gate FROM approvals WHERE job=? AND decision='pause' ORDER BY id DESC LIMIT 1", (job,)).fetchone()
+        if row is None or row[0] != "PAUSED" or approval is None:
+            raise ValueError("节目不在暂停状态")
+        c.execute("UPDATE jobs SET phase=?,revision=revision+1,error=NULL,updated=? WHERE id=?", (approval[0], now(), job))
+    event(job, "boss", "resumed", {"phase": approval[0], "approval_required": True})
 
 
 def event(job, employee, kind, body):

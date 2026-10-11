@@ -114,6 +114,7 @@ def run():
         report["discussion_count"] = len(discussions)
         report["phase"] = state(job)["phase"]
         report["core_pipeline_passed"] = report["phase"] == "COMPLETE"
+        report.pop("error", None)
         print("真实生产链路通过。视频:", report.get("video", {}).get("video_path"), flush=True)
     except Exception as e:
         report["core_pipeline_passed"] = False

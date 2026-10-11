@@ -2,9 +2,28 @@ import concurrent.futures
 import json
 import time
 import uuid
+import threading
 
 from . import db, paperclip
-from .settings import HOME, read_config
+from .settings import HOME, ROLES, read_config, safe_path
+
+# 两个节目同时推进时也只允许两个模型进程；同岗位串行，避免身份配置互相覆盖。
+MODEL_SLOTS = threading.BoundedSemaphore(2)
+EMPLOYEE_LOCKS = {name: threading.Lock() for name in ROLES}
+
+STAGE_INPUTS = {
+    "topics": set(), "manager_handoff": {"topics"}, "research": {"topics"},
+    "community": {"research", "raw_research"},
+    "research_reply": {"research", "community", "raw_community"},
+    "script_initial": {"research", "community", "research_reply", "raw_research"},
+    "qc_initial": {"script_review_target", "research", "community", "raw_research"},
+    "script_repair": {"script_review_target", "qc_initial", "research_reply"},
+    "qc_script": {"script", "research", "community", "raw_research"},
+    "materials": {"script", "research", "raw_research"}, "edit_plan": {"script", "materials"},
+    "qc_video": {"script", "materials", "video_qc"},
+    "analytics": {"synthetic_metrics", "analysis_summary"},
+    "next_topics": {"feedback_context"},
+}
 
 PROMPTS = {
     "topics": '真实搜索后提交 {"candidates":[{"id":"owner/repo","summary":"一句中文摘要","value":"为什么值得报道"}],"feedback_applied":"读取上一期复盘后采用的建议或无历史复盘"}。保留工具返回的所有8个项目。只写短摘要，原始时间、URL由系统绑定。',
@@ -32,24 +51,34 @@ def context(job, stage):
         feedback = [dict(x) for x in c.execute("SELECT gate,decision,note FROM approvals WHERE job=? ORDER BY id", (job,))]
     values = {}
     for kind in kinds:
+        if kind not in STAGE_INPUTS[stage]:
+            continue
         value = db.load(job, kind)
         # 原文全量保存在本地；模型只读必要摘要，防止上下文和成本失控。
         if kind == "raw_research":
             value = {"sha256": value["sha256"], "release": {k: value["release"].get(k) for k in ("name", "tag_name", "html_url", "published_at", "body")}}
             value["release"]["body"] = value["release"]["body"][:11000]
-        if kind.startswith("raw_") and kind not in ("raw_research", "raw_community"):
-            continue
+        if kind == "topics":
+            value = {"candidates": [x for x in value["candidates"] if x["id"] == row["selected"]]}
         values[kind] = value
     if stage == "topics":
         with db.connect() as c:
             history = c.execute("SELECT job FROM artifacts WHERE kind='feedback' AND job!=? ORDER BY rowid DESC LIMIT 1", (job,)).fetchone()
         if history:
             values["feedback_context"] = db.load(history[0], "feedback")
+    if stage == "qc_video" and "video_qc" in values:
+        timeline = safe_path(job + "/video/timeline.json")
+        values["timeline"] = json.loads(timeline.read_text())
     return {"job_id": job, "stage": stage, "phase": row["phase"], "mode": row["mode"],
             "instruction": PROMPTS[stage], "selected": row["selected"], "artifacts": values, "discussion": events[-8:], "boss_feedback": feedback[-4:]}
 
 
 def task(job, employee, stage):
+    with EMPLOYEE_LOCKS[employee], MODEL_SLOTS:
+        return _task(job, employee, stage)
+
+
+def _task(job, employee, stage):
     config = read_config()
     agent_id = config["agents"][employee]
     with db.connect() as c:
@@ -58,21 +87,15 @@ def task(job, employee, stage):
             return db.load(job, stage)
         if old and old["status"] == "running":
             raise RuntimeError("此前执行仍在运行；先恢复确认，禁止重复付费调用")
-        today = c.execute("SELECT COUNT(*) FROM runs WHERE substr(created,1,10)=substr(?,1,10)", (db.now(),)).fetchone()[0]
-        if today >= config["max_daily_model_calls"]:
-            raise RuntimeError("已到今日调用预算，等待老板调整")
-        row = c.execute("SELECT model_calls FROM jobs WHERE id=?", (job,)).fetchone()
-        if row[0] >= config["max_calls_per_job"]:
-            raise RuntimeError("单节目模型调用预算用完")
+    db.reserve_call(job, employee, stage, config)
     issue = paperclip.api("POST", f"/companies/{config['paperclip_company_id']}/issues", {
         "title": f"{job} · {stage} · {employee}", "description": PROMPTS[stage] + "\n本公司任务ID: " + job,
         "status": "todo", "priority": "medium", "assigneeAgentId": agent_id})
     ident = uuid.uuid4().hex
     with db.connect() as c:
         if old:
-            c.execute("DELETE FROM runs WHERE id=?", (old["id"],))
+            c.execute("UPDATE runs SET stage=stage||? WHERE id=?", ("_failed_" + old["id"][:8], old["id"]))
         c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)", (ident, job, employee, stage, issue["id"], None, "running", db.now()))
-        c.execute("UPDATE jobs SET model_calls=model_calls+1 WHERE id=?", (job,))
     # 状态来源是 Paperclip；本地 runs 仅保存执行映射及阶段幂等凭证，不设第二套看板任务。
     paperclip.api("PATCH", f"/issues/{issue['id']}", {"status": "in_progress"})
     paperclip.api("PATCH", f"/agents/{agent_id}", {"runtimeConfig": {"heartbeat": {"enabled": False, "wakeOnDemand": True, "maxConcurrentRuns": 1}}})
@@ -169,6 +192,8 @@ def advance(job):
 
 
 def operations_test(job):
+    if db.get_job(job)["mode"] != "test":
+        raise PermissionError("模拟运营只能写入专用测试节目，不能混入正式经营数据")
     publication = db.publish_check(job)
     db.save(job, "system", "publication_dry_run", publication)
     metrics = {"data_type": "synthetic_test", "views": 1000, "average_view_seconds": 37,

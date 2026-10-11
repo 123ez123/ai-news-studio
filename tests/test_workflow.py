@@ -32,7 +32,7 @@ class WorkflowTests(unittest.TestCase):
     def test_migrations_are_idempotent(self):
         db.migrate(); db.migrate()
         with db.connect() as c:
-            self.assertEqual(c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0], 1)
+            self.assertEqual(c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0], 2)
             self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_waiting_gate_cannot_execute_models(self):
@@ -65,6 +65,42 @@ class WorkflowTests(unittest.TestCase):
     def test_reject_creates_correct_rework_phase(self):
         self.gate(); db.approve(self.job, "reject", 1, note="换新闻")
         self.assertEqual(db.get_job(self.job)["phase"], "DISCOVERING")
+
+    def test_reject_does_not_reuse_stale_script(self):
+        db.phase(self.job, "DISCOVERING", "WAITING_SCRIPT_APPROVAL")
+        with db.connect() as c:
+            c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)", ("old", self.job, "news-writer", "script_initial", "issue", "heartbeat", "succeeded", db.now()))
+        db.approve(self.job, "reject", 1, note="重新写开场")
+        with db.connect() as c:
+            self.assertIsNone(c.execute("SELECT id FROM runs WHERE job=? AND stage='script_initial'", (self.job,)).fetchone())
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 1)
+
+    def test_paused_job_returns_to_original_approval_gate(self):
+        self.gate(); db.approve(self.job, "pause", 1)
+        db.resume_paused(self.job)
+        with patch.object(engine, "task") as task:
+            result = engine.advance(self.job)
+            task.assert_not_called()
+        self.assertTrue(result["blocked_by_approval"])
+
+    def test_budget_reservation_is_atomic_under_concurrency(self):
+        import concurrent.futures
+        config = {"max_daily_model_calls": 1, "max_calls_per_job": 2}
+        def reserve(name):
+            try:
+                db.reserve_call(self.job, name, "test", config)
+                return True
+            except RuntimeError:
+                return False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(reserve, ["news-researcher", "news-community"]))
+        self.assertEqual(sum(results), 1)
+        self.assertEqual(db.get_job(self.job)["model_calls"], 1)
+
+    def test_synthetic_operations_cannot_enter_production_job(self):
+        production = db.create_job("production")
+        with self.assertRaises(PermissionError):
+            engine.operations_test(production)
 
     def test_duplicate_approval_cannot_replay(self):
         self.gate(); db.approve(self.job, "approve", 1, selected="test/project")
