@@ -10,7 +10,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      NEWS_STUDIO_HOME: ${{ runner.temp }}/news-test-company
+      NEWS_STUDIO_HOME: ./ci-test-company
     steps:
       - uses: actions/checkout@v4
         with:
