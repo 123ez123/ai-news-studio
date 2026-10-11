@@ -131,6 +131,27 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             db.get_job(self.job, "another-company")
 
+    def test_company_template_id_is_used_and_foreign_creation_denied(self):
+        (self.home / "company.json").write_text(json.dumps({"company_id": "second-company"}))
+        second = db.create_job("test")
+        self.assertEqual(db.get_job(second)["company"], "second-company")
+        with self.assertRaises(PermissionError):
+            db.create_job("test", "ai-news-studio")
+        with self.assertRaises(PermissionError):
+            db.get_job(self.job)
+
+    def test_portable_configs_disable_unsafe_defaults(self):
+        root = Path(__file__).resolve().parents[1]
+        company = json.loads((root / "templates/company.json.example").read_text())
+        self.assertFalse(company["paid_api_enabled"])
+        self.assertLessEqual(company["concurrency"], 2)
+        profile = json.loads((root / "templates/hermes-profile.json.example").read_text())
+        self.assertEqual(profile["toolsets"], ["news"])
+        self.assertFalse(profile["memory"]["user_profile_enabled"])
+        adapter = json.loads((root / "templates/paperclip-hermes.json.example").read_text())
+        self.assertFalse(adapter["runtimeConfig"]["heartbeat"]["enabled"])
+        self.assertFalse(adapter["gateway_alternative"]["enabled"])
+
     def test_path_traversal_denied(self):
         with self.assertRaises(PermissionError):
             settings.safe_path("../../../private.txt")

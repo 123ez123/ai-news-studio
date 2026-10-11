@@ -97,7 +97,16 @@ def event(job, employee, kind, body):
                   (job, employee, kind, json.dumps(body, ensure_ascii=False), now()))
 
 
-def create_job(mode="production", company="ai-news-studio"):
+def current_company():
+    path = HOME / "company.json"
+    return json.loads(path.read_text()).get("company_id", "ai-news-studio") if path.exists() else "ai-news-studio"
+
+
+def create_job(mode="production", company=None):
+    own_company = current_company()
+    if company is not None and company != own_company:
+        raise PermissionError("禁止创建其他公司的节目")
+    company = own_company
     if mode not in ("production", "test"):
         raise ValueError("未知环境")
     ident = uuid.uuid4().hex[:16]
@@ -108,7 +117,11 @@ def create_job(mode="production", company="ai-news-studio"):
     return ident
 
 
-def get_job(job, company="ai-news-studio"):
+def get_job(job, company=None):
+    own_company = current_company()
+    if company is not None and company != own_company:
+        raise PermissionError("禁止访问其他公司的节目")
+    company = own_company
     with connect() as c:
         row = c.execute("SELECT * FROM jobs WHERE id=? AND company=?", (job, company)).fetchone()
     if row is None:

@@ -210,6 +210,8 @@ class Handler(BaseHTTPRequestHandler):
             db.get_job(job)
             if path == "/api/approve":
                 db.approve(job, data["decision"], data["revision"], data.get("note", ""), data.get("selected"))
+                if data["decision"] in ("approve", "reject"):
+                    launch(job)
                 return self.send_json(db.get_job(job))
             if path == "/api/advance":
                 return self.send_json(launch(job), 202)

@@ -52,7 +52,7 @@ def backup():
             src = HOME / "hermes" / "profiles" / name
             dst = stage / "hermes" / "profiles" / name
             dst.mkdir(parents=True)
-            for rel in ["SOUL.md", "memories", "skills"]:
+            for rel in ["SOUL.md", "memories", "skills", "sessions"]:
                 p = src / rel
                 if p.is_dir():
                     shutil.copytree(p, dst / rel)
@@ -98,7 +98,7 @@ def restore(file, destination, key_file=None):
         # 解压不信任路径；拒绝绝对路径、链接和目录越界，兼容Python3.10。
         for member in tar.getmembers():
             target = (destination / member.name).resolve()
-            if member.issym() or member.islnk() or not target.is_relative_to(destination.resolve()) or member.name.startswith("/"):
+            if not (member.isfile() or member.isdir()) or not target.is_relative_to(destination.resolve()) or member.name.startswith("/"):
                 raise PermissionError("危险备份路径")
         tar.extractall(destination)
     manifest = json.loads((destination / "manifest.json").read_text())
@@ -127,26 +127,41 @@ def import_paperclip_archive():
     marker = HOME / "data" / "paperclip-import-map.json"
     mapping = json.loads(marker.read_text()) if marker.exists() else {}
     for issue in json.loads(archive_path.read_text()):
-        if issue["original_id"] in mapping:
+        saved = mapping.get(issue["original_id"])
+        if saved and (isinstance(saved, str) or saved.get("comments_complete")):
             continue
-        new = paperclip.api("POST", f"/companies/{c['paperclip_company_id']}/issues", {
-            "title": issue["title"], "description": issue["description"] or "恢复任务", "status": issue["status"],
-            "priority": issue["priority"], "assigneeAgentId": c["agents"].get(issue["employee"])})
+        if saved:
+            new_id = saved["id"]
+        else:
+            new = paperclip.api("POST", f"/companies/{c['paperclip_company_id']}/issues", {
+                "title": issue["title"], "description": issue["description"] or "恢复任务", "status": issue["status"],
+                "priority": issue["priority"], "assigneeAgentId": c["agents"].get(issue["employee"])})
+            new_id = new["id"]
+            mapping[issue["original_id"]] = {"id": new_id, "comments_complete": False}
+            marker.write_text(json.dumps(mapping, indent=2))
+        # 断网后可以继续恢复，已经导入的任务和讨论不重复创建。
+        bodies = {x["body"] for x in paperclip.api("GET", f"/issues/{new_id}/comments")}
         for comment in issue["comments"]:
-            paperclip.api("POST", f"/issues/{new['id']}/comments", {"body": "[备份恢复的历史讨论，原始时间 " + str(comment.get("createdAt")) + "]\n" + comment["body"]})
-        mapping[issue["original_id"]] = new["id"]
+            body = "[备份恢复的历史讨论，原始时间 " + str(comment.get("createdAt")) + "]\n" + comment["body"]
+            if body not in bodies:
+                paperclip.api("POST", f"/issues/{new_id}/comments", {"body": body})
+        mapping[issue["original_id"]] = {"id": new_id, "comments_complete": True}
         marker.write_text(json.dumps(mapping, indent=2))
         with db.connect() as conn:
-            conn.execute("UPDATE runs SET issue_id=? WHERE issue_id=?", (new["id"], issue["original_id"]))
+            conn.execute("UPDATE runs SET issue_id=? WHERE issue_id=?", (new_id, issue["original_id"]))
     return {"restored_tasks": len(mapping), "live_heartbeat_sessions_restored": False}
 
 
 def empty_company(destination):
+    import re
+    ident = destination.name
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,63}", ident):
+        raise ValueError("公司目录名需使用2至64位小写英文、数字和连字符")
     if destination.exists():
         raise FileExistsError(destination)
     destination.mkdir(parents=True)
     for path in ["data/artifacts", "hermes/profiles", "workspaces", "logs", "backups"]:
         (destination / path).mkdir(parents=True)
-    (destination / "company.json").write_text(json.dumps({"company_id": "empty-test-company", "name": "空白示例公司", "shared_data": []}, ensure_ascii=False, indent=2))
+    (destination / "company.json").write_text(json.dumps({"company_id": ident, "name": "空白示例公司", "shared_data": []}, ensure_ascii=False, indent=2))
     # 第二家公司无员工、凭据和业务数据，保留安全骨架。跨公司读取由生产权限规则拒绝。
-    return {"company_id": "empty-test-company", "destination": str(destination), "shared_private_data": False, "started": False}
+    return {"company_id": ident, "destination": str(destination), "shared_private_data": False, "started": False}

@@ -1,0 +1,232 @@
+{
+  "acceptance.json": {
+    "test_type": "real_news+real_Hermes+real_video+synthetic_operations",
+    "checks": {
+      "topic_approval_blocks_execution": true,
+      "real_8_topics": true,
+      "real_qc_rework_and_reaudit": true,
+      "script_approval_blocks_execution": true,
+      "unapproved_video_publication_denied": true,
+      "real_mp4_qc": true,
+      "safe_dry_run": true,
+      "synthetic_analytics_and_feedback": true,
+      "real_multi_employee_discussion": true
+    },
+    "job_id": "1090633c911f4e34",
+    "core_pipeline_passed": true,
+    "video": {
+      "passed": true,
+      "checks": {
+        "decode": true,
+        "h264": true,
+        "dimensions": true,
+        "fps": true,
+        "duration": true,
+        "audio": true,
+        "sample_not_black": true,
+        "no_black_intervals": true,
+        "subtitle_text_bound_to_tts": true,
+        "timeline_duration": true
+      },
+      "duration": 85.646333,
+      "width": 1920,
+      "height": 1080,
+      "fps": "24/1",
+      "audio_codec": "aac",
+      "mean_volume_db": -18.2,
+      "samples": [
+        {
+          "second": 1,
+          "mean_brightness": 33.29964795524691,
+          "path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/qc-frame-0.png"
+        },
+        {
+          "second": 21.41158325,
+          "mean_brightness": 34.64380449459877,
+          "path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/qc-frame-1.png"
+        },
+        {
+          "second": 42.8231665,
+          "mean_brightness": 34.214591531635804,
+          "path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/qc-frame-2.png"
+        },
+        {
+          "second": 64.23474974999999,
+          "mean_brightness": 35.55104793595679,
+          "path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/qc-frame-3.png"
+        },
+        {
+          "second": 83.646333,
+          "mean_brightness": 36.10683111496913,
+          "path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/qc-frame-4.png"
+        }
+      ],
+      "video_relative": "1090633c911f4e34/video/ai-news-test.mp4",
+      "video_path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/ai-news-test.mp4",
+      "timeline_path": "~/AICompanies/ai-news-studio/data/artifacts/1090633c911f4e34/video/timeline.json",
+      "tts_provider": "macOS Tingting offline",
+      "source_screenshot": "captured_internal_review_only",
+      "sha256": "209e6d979d3cdafedb65c9f2e0099e8fee257bbd8d2a6cfd5f90373020c53536",
+      "public_rights_cleared": true,
+      "screenshot_used_in_video": false,
+      "limitations": [
+        "已做逐句时间对齐；未使用ASR复核发音",
+        "QC员工未直接听音频；老板仍需观看",
+        "检索截图独立留作内部审阅；实际成片素材权利以时间线为准"
+      ]
+    },
+    "tested_employees": [
+      "news-analytics",
+      "news-community",
+      "news-editor",
+      "news-manager",
+      "news-media-director",
+      "news-qc",
+      "news-researcher",
+      "news-video-editor",
+      "news-writer"
+    ],
+    "discussion_count": 20,
+    "phase": "COMPLETE"
+  },
+  "runtime-verification.json": {
+    "home": "~/AICompanies/ai-news-studio",
+    "portal_port": 8787,
+    "paperclip_port": 3188,
+    "paperclip_company_id": "92837d8d-4300-428a-a5b6-883d12c2b4f3",
+    "jobs": [
+      {
+        "id": "1090633c911f4e34",
+        "phase": "COMPLETE",
+        "mode": "test",
+        "revision": 8,
+        "model_calls": 23
+      }
+    ],
+    "approvals": 3,
+    "events": 133,
+    "artifacts": 40,
+    "discussion_count": 20,
+    "employees": 9,
+    "paperclip_tasks": 14,
+    "paperclip_comments": 63,
+    "videos": {
+      "data/artifacts/1090633c911f4e34/video/ai-news-test.mp4": "209e6d979d3cdafedb65c9f2e0099e8fee257bbd8d2a6cfd5f90373020c53536"
+    },
+    "checked_at": "2026-10-11T23:34:29.423518+00:00"
+  },
+  "browser-verification.json": {
+    "browser": "installed Chrome, temporary profile",
+    "employees": 9,
+    "tasks": 14,
+    "visibleDiscussionRecords": 33,
+    "chineseTitle": "AI 资讯媒体公司 · 老板工作台",
+    "pageErrors": [],
+    "video": {
+      "duration": 85.646333,
+      "width": 1920,
+      "height": 1080,
+      "currentTime": 1.562492,
+      "playbackAdvanced": true,
+      "error": null
+    },
+    "paperclipUiLoaded": true,
+    "passed": true
+  },
+  "isolation-report.json": {
+    "checks": {
+      "old_hermes_denied": true,
+      "other_employee_denied": true,
+      "boss_token_denied": true,
+      "second_company_denied": true,
+      "own_profile_readable": true,
+      "hermes_executable_runs": true
+    },
+    "passed": true,
+    "boundary": "macOS进程限制+任务工具权限；不是完整容器，网络访问未隔离"
+  },
+  "profile-health.json": {
+    "news-manager": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-editor": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-researcher": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-community": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-writer": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-media-director": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-video-editor": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-qc": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    },
+    "news-analytics": {
+      "sqlite_writable_under_employee_policy": true,
+      "error": null,
+      "state_database_present": true,
+      "real_hermes_session_db": true
+    }
+  },
+  "old-hermes-verification.json": {
+    "protected_files": 31,
+    "changed": [],
+    "unchanged": true
+  },
+  "restore-final": {
+    "destination": "~/AICompanies/restore-final-20261012",
+    "integrity": "ok",
+    "counts": {
+      "jobs": 1,
+      "events": 133,
+      "approvals": 3,
+      "artifacts": 40
+    },
+    "paperclip_archived_tasks": 14,
+    "sha256_verified": 3283,
+    "new_company_started": false,
+    "credentials_restored": false,
+    "scope": "本机全新目录恢复并验证；不代表已验证Windows或另一台物理电脑"
+  },
+  "rebuild": {
+    "rebuilt": "~/AICompanies/restore-final-20261012/data/artifacts/1090633c911f4e34/video/ai-news-rebuilt-f371556f.mp4",
+    "sha256": "209e6d979d3cdafedb65c9f2e0099e8fee257bbd8d2a6cfd5f90373020c53536",
+    "decoded": true,
+    "model_calls": 0,
+    "uploaded": false,
+    "method": "使用备份中的逐句剪辑片段重新生成完整MP4，不访问原公司目录"
+  }
+}

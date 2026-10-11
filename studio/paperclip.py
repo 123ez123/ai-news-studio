@@ -20,9 +20,9 @@ def api(method, path, data=None):
 def provision():
     c = read_config()
     companies = api("GET", "/companies")
-    company = next((x for x in companies if x["name"] == "AI 资讯媒体公司"), None)
+    company = next((x for x in companies if x["name"] == c["name"]), None)
     if company is None:
-        company = api("POST", "/companies", {"name": "AI 资讯媒体公司", "description": "独立新闻生产 V1", "budgetMonthlyCents": 0})
+        company = api("POST", "/companies", {"name": c["name"], "description": "独立公司 V1", "budgetMonthlyCents": 0})
     api("PATCH", f"/companies/{company['id']}", {"requireBoardApprovalForNewAgents": False})
     existing = api("GET", f"/companies/{company['id']}/agents")
     mapping = {}

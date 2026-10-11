@@ -64,7 +64,7 @@ def init(share_auth=False):
     for name in ["data/artifacts", "logs", "backups", "hermes/profiles", "workspaces", "runtime"]:
         HOME.joinpath(name).mkdir(parents=True, exist_ok=True)
     hermes = shutil.which("hermes") or str(Path.home() / ".local" / "bin" / "hermes")
-    defaults = {"company_id": "ai-news-studio", "name": "AI 资讯媒体公司", "port": PORT, "paperclip_port": PAPERCLIP_PORT,
+    defaults = {"company_id": HOME.name, "name": "AI 资讯媒体公司", "port": PORT, "paperclip_port": PAPERCLIP_PORT,
              "hermes_executable": hermes, "max_calls_per_job": 24, "concurrency": 2, "retries": 1,
              "timeout_seconds": 240, "paid_api_enabled": False, "daily_discovery_enabled": False,
              "daily_discovery_hour": 9, "max_daily_model_calls": 40}
@@ -74,6 +74,12 @@ def init(share_auth=False):
         if env_name in os.environ:
             c[key] = int(os.environ[env_name])
     (HOME / "company.json").write_text(json.dumps(c, ensure_ascii=False, indent=2))
+    paperclip_conf = HOME / "runtime" / "paperclip" / "instances" / "news-v1" / "config.json"
+    if paperclip_conf.exists():
+        pc = json.loads(paperclip_conf.read_text())
+        pc["telemetry"] = {"enabled": False}
+        pc["updates"] = {"checkEnabled": False}
+        paperclip_conf.write_text(json.dumps(pc, ensure_ascii=False, indent=2))
     from studio import db
     db.migrate()
     owner = HOME / "runtime" / "owner.token"
@@ -199,8 +205,8 @@ def stop():
             if sys.platform == "win32":
                 subprocess.run(["taskkill", "/PID", str(pid), "/T"], check=True)
             else:
-                cmd = subprocess.check_output(["ps", "-p", str(pid), "-o", "command="], text=True)
-                if str(CODE) not in cmd and "studio.server" not in cmd:
+                cmd = subprocess.check_output(["ps", "eww", "-p", str(pid), "-o", "command="], text=True)
+                if not process_belongs_to_company(cmd):
                     raise PermissionError("PID不属于公司，拒绝停止")
                 os.killpg(pid, signal.SIGTERM)
             print("停止", name)
@@ -212,12 +218,17 @@ def stop():
         rows = subprocess.check_output(["ps", "-Ao", "pid=,command="], text=True).splitlines()
         for row in rows:
             pid_text, _, cmd = row.strip().partition(" ")
-            owned = str(HOME / "runtime" / "paperclip") in cmd or (str(CODE / "node_modules") in cmd and "paperclip" in cmd)
+            owned = str(HOME / "runtime" / "paperclip") in cmd
             if owned and int(pid_text) != os.getpid():
                 try:
                     os.kill(int(pid_text), signal.SIGTERM)
                 except ProcessLookupError:
                     pass
+
+
+def process_belongs_to_company(command):
+    import re
+    return bool(re.search(r"(?:^|\s)NEWS_STUDIO_HOME=" + re.escape(str(HOME)) + r"(?:\s|$)", command))
 
 
 def open_dashboard():
@@ -228,7 +239,7 @@ def open_dashboard():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["doctor", "init", "setup", "start", "stop", "open", "provision", "backup", "restore", "import-archive", "verify-old", "empty-company", "e2e", "enable-daily", "archive", "inspect", "sandbox-test", "requeue"])
+    parser.add_argument("action", choices=["doctor", "init", "setup", "start", "stop", "open", "provision", "backup", "restore", "import-archive", "verify-old", "empty-company", "e2e", "enable-daily", "archive", "inspect", "sandbox-test", "profile-check", "verify-runtime", "browser-check", "feedback-recheck", "rebuild-video", "requeue"])
     parser.add_argument("--share-existing-model-login", action="store_true")
     parser.add_argument("--destination")
     parser.add_argument("--file")
@@ -273,6 +284,84 @@ def main():
         print(json.dumps(report, ensure_ascii=False))
         if not report["passed"]:
             raise RuntimeError("实际跨公司隔离验证失败")
+    elif args.action == "profile-check":
+        from studio.isolation import policy_for
+        results = {}
+        for employee in ROLES:
+            root = HOME / "hermes" / "profiles" / employee
+            policy = policy_for(employee)
+            code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE IF NOT EXISTS health(value)'); c.execute('PRAGMA integrity_check'); c.close(); print('ok')"
+            command = [sys.executable, "-c", code, str(root / "profile-health.db")]
+            if sys.platform == "darwin":
+                command = ["/usr/bin/sandbox-exec", "-f", str(policy)] + command
+            run = subprocess.run(command, capture_output=True, text=True)
+            results[employee] = {"sqlite_writable_under_employee_policy": run.returncode == 0,
+                                 "error": run.stderr[-500:] if run.returncode else None,
+                                 "state_database_present": (root / "state.db").exists()}
+            for p in root.glob("profile-health.db*"):
+                p.unlink()
+            # 在已安装Hermes的解释器内验证真实SessionDB；显式传入本员工数据库，绝不打开旧默认库。
+            hermes_root = Path.home() / ".hermes" / "hermes-agent"
+            hermes_py = hermes_root / "venv" / "bin" / "python"
+            if hermes_py.exists():
+                code = "from pathlib import Path; import sys; from hermes_state import SessionDB; d=SessionDB(Path(sys.argv[1])); d.close(); print('ok')"
+                cmd = [str(hermes_py), "-c", code, str(root / "state.db")]
+                if sys.platform == "darwin":
+                    cmd = ["/usr/bin/sandbox-exec", "-f", str(policy)] + cmd
+                check = subprocess.run(cmd, cwd=hermes_root, env={**os.environ, "HERMES_HOME": str(root)}, capture_output=True, text=True)
+                results[employee]["real_hermes_session_db"] = check.returncode == 0
+                results[employee]["state_database_present"] = (root / "state.db").exists()
+                if check.returncode:
+                    results[employee]["error"] = check.stderr[-500:]
+        (HOME / "data" / "profile-health.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
+        print(json.dumps(results, ensure_ascii=False))
+    elif args.action == "verify-runtime":
+        from studio import db, paperclip
+        c = json.loads((HOME / "company.json").read_text())
+        token = (HOME / "runtime" / "owner.token").read_text().strip()
+        req = urllib.request.Request(f"http://127.0.0.1:{c['port']}/api/state", headers={"Authorization": "Bearer " + token})
+        state = json.load(urllib.request.urlopen(req, timeout=30))
+        issues = paperclip.api("GET", f"/companies/{c['paperclip_company_id']}/issues")
+        issues = issues if isinstance(issues, list) else issues["issues"]
+        comments = sum(len(paperclip.api("GET", f"/issues/{x['id']}/comments")) for x in issues)
+        videos = {str(p.relative_to(HOME)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (HOME / "data" / "artifacts").glob("*/video/ai-news-test.mp4")}
+        report = {"home": str(HOME), "portal_port": c["port"], "paperclip_port": c["paperclip_port"], "paperclip_company_id": c["paperclip_company_id"],
+                  "jobs": [{k: x[k] for k in ("id", "phase", "mode", "revision", "model_calls")} for x in state["jobs"]],
+                  "approvals": len(state["approvals"]), "events": len(state["events"]), "artifacts": len(state["artifacts"]),
+                  "discussion_count": sum(x["type"] == "discussion" for x in state["events"]), "employees": len(state["employees"]),
+                  "paperclip_tasks": len(issues), "paperclip_comments": comments, "videos": videos, "checked_at": db.now()}
+        (HOME / "data" / "runtime-verification.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps(report, ensure_ascii=False))
+    elif args.action == "feedback-recheck":
+        from studio import db, engine
+        if db.get_job(args.job)["mode"] != "test":
+            raise PermissionError("该补测只允许在专用测试节目执行")
+        feedback = engine.task(args.job, "news-analytics", "analytics")
+        db.save(args.job, "news-analytics", "feedback", feedback)
+        db.save(args.job, "system", "feedback_context", feedback)
+        engine.task(args.job, "news-editor", "next_topics")
+        print("分析师会话持久化和下一期反馈读取补测完成")
+    elif args.action == "browser-check":
+        subprocess.run([node(), str(CODE / "scripts/browser_check.cjs")], env={**os.environ, "NEWS_STUDIO_HOME": str(HOME)}, check=True)
+    elif args.action == "rebuild-video":
+        from studio import db, video
+        from studio.settings import safe_path
+        db.get_job(args.job)
+        root = safe_path(args.job + "/video")
+        timeline = json.loads((root / "timeline.json").read_text())
+        clips = [root / f"clip-{i:03d}.mp4" for i in range(len(timeline["shots"]))]
+        if not clips or not all(p.is_file() for p in clips):
+            raise FileNotFoundError("备份缺少分段视频，不能从保存的剪辑工程重建")
+        import uuid
+        listing = root / "rebuild-concat.txt"
+        listing.write_text("\n".join("file '" + p.name + "'" for p in clips))
+        output = root / ("ai-news-rebuilt-" + uuid.uuid4().hex[:8] + ".mp4")
+        video.command(["ffmpeg", "-v", "error", "-f", "concat", "-safe", "1", "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(output)])
+        video.command(["ffmpeg", "-v", "error", "-i", str(output), "-f", "null", "-"])
+        report = {"rebuilt": str(output), "sha256": hashlib.sha256(output.read_bytes()).hexdigest(), "decoded": True,
+                  "model_calls": 0, "uploaded": False, "method": "使用备份中的逐句剪辑片段重新生成完整MP4，不访问原公司目录"}
+        (HOME / "data/rebuild-verification.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps(report, ensure_ascii=False))
     elif args.action == "requeue":
         from studio import db, paperclip
         db.get_job(args.job)
