@@ -48,6 +48,13 @@ def doctor():
         result["hermes_version"] = subprocess.check_output([result["hermes"], "--version"], text=True).splitlines()[0]
     result["github_authenticated"] = bool(result["gh"] and subprocess.run([result["gh"], "auth", "status"], capture_output=True).returncode == 0)
     result["free_disk_gb"] = round(shutil.disk_usage(Path.home()).free / 1e9, 1)
+    result["cpu_count"] = os.cpu_count()
+    if sys.platform == "darwin":
+        result["memory_gb"] = round(int(subprocess.check_output(["sysctl", "-n", "hw.memsize"])) / 1e9, 1)
+    if shutil.which("curl"):
+        result["official_network_reachable"] = subprocess.run(["curl", "-fsSI", "--max-time", "10", "https://api.github.com"], capture_output=True).returncode == 0
+    if (HOME / "company.json").exists():
+        result["data_state"] = {"workflow_database_exists": (HOME / "data" / "workflow.db").exists(), "artifacts_directory_exists": (HOME / "data" / "artifacts").exists()}
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return result
 
@@ -56,13 +63,17 @@ def init(share_auth=False):
     HOME.mkdir(parents=True, exist_ok=True)
     for name in ["data/artifacts", "logs", "backups", "hermes/profiles", "workspaces", "runtime"]:
         HOME.joinpath(name).mkdir(parents=True, exist_ok=True)
-    if not (HOME / "company.json").exists():
-        hermes = shutil.which("hermes") or str(Path.home() / ".local" / "bin" / "hermes")
-        c = {"company_id": "ai-news-studio", "name": "AI 资讯媒体公司", "port": PORT, "paperclip_port": PAPERCLIP_PORT,
+    hermes = shutil.which("hermes") or str(Path.home() / ".local" / "bin" / "hermes")
+    defaults = {"company_id": "ai-news-studio", "name": "AI 资讯媒体公司", "port": PORT, "paperclip_port": PAPERCLIP_PORT,
              "hermes_executable": hermes, "max_calls_per_job": 24, "concurrency": 2, "retries": 1,
              "timeout_seconds": 240, "paid_api_enabled": False, "daily_discovery_enabled": False,
              "daily_discovery_hour": 9, "max_daily_model_calls": 40}
-        (HOME / "company.json").write_text(json.dumps(c, ensure_ascii=False, indent=2))
+    c = json.loads((HOME / "company.json").read_text()) if (HOME / "company.json").exists() else {}
+    c = {**defaults, **c}
+    for key, env_name in [("port", "NEWS_STUDIO_PORT"), ("paperclip_port", "NEWS_PAPERCLIP_PORT")]:
+        if env_name in os.environ:
+            c[key] = int(os.environ[env_name])
+    (HOME / "company.json").write_text(json.dumps(c, ensure_ascii=False, indent=2))
     from studio import db
     db.migrate()
     owner = HOME / "runtime" / "owner.token"
@@ -110,7 +121,7 @@ def init(share_auth=False):
     for title, action in [("启动公司", "start"), ("停止公司", "stop"), ("打开公司", "open"), ("备份公司", "backup"), ("环境检查", "doctor")]:
         if sys.platform == "win32":
             launcher = HOME / (title + ".cmd")
-            launcher.write_text(f'@echo off\nset NEWS_STUDIO_HOME={HOME}\n"{sys.executable}" "{CODE / "scripts" / "manage.py"}" {action}\npause\n')
+            launcher.write_text(f'@echo off\nset PYTHONUTF8=1\nset NEWS_STUDIO_HOME={HOME}\n"{sys.executable}" "{CODE / "scripts" / "manage.py"}" {action}\npause\n')
         else:
             launcher = HOME / (title + (".command" if sys.platform == "darwin" else ".sh"))
             launcher.write_text("#!/bin/sh\nexport NEWS_STUDIO_HOME=" + shlex.quote(str(HOME)) + "\n" + shlex.quote(sys.executable) + " " + shlex.quote(str(CODE / "scripts" / "manage.py")) + " " + action + "\n")
@@ -123,7 +134,9 @@ def setup():
     if not (CODE / ".venv").exists():
         subprocess.run([sys.executable, "-m", "venv", str(CODE / ".venv")], check=True)
     py = CODE / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    subprocess.run([str(py), "-m", "pip", "install", "--index-url", "https://pypi.org/simple", "-r", str(CODE / "requirements.lock")], check=True)
+    pip = subprocess.run([str(py), "-m", "pip", "install", "--index-url", "https://pypi.org/simple", "--timeout", "15", "--retries", "1", "-r", str(CODE / "requirements.lock")])
+    if pip.returncode:
+        subprocess.run([str(py), str(CODE / "scripts" / "install_python_deps.py"), str(CODE / "requirements.lock")], check=True)
     env = dict(os.environ)
     env["PATH"] = str(Path(node()).parent) + os.pathsep + env.get("PATH", "")
     if not (CODE / "node_modules" / "paperclipai").exists():
@@ -146,7 +159,7 @@ def start():
     env = dict(os.environ)
     env.update(PAPERCLIP_HOME=str(HOME / "runtime" / "paperclip"), PAPERCLIP_INSTANCE_ID="news-v1",
                PAPERCLIP_NO_BROWSER="1", PAPERCLIP_OPEN_ON_LISTEN="false", HOST="127.0.0.1", PORT=str(config["paperclip_port"]),
-               PAPERCLIP_BIND="loopback", NEWS_STUDIO_HOME=str(HOME), NEWS_STUDIO_PORT=str(config["port"]))
+               PAPERCLIP_BIND="loopback", NEWS_STUDIO_HOME=str(HOME), NEWS_STUDIO_PORT=str(config["port"]), NEWS_PAPERCLIP_PORT=str(config["paperclip_port"]), PYTHONUTF8="1")
     env["PATH"] = str(Path(node()).parent) + os.pathsep + env.get("PATH", "")
     for name, command, health in [
         ("paperclip", [node(), str(CODE / "node_modules" / "paperclipai" / "dist" / "index.js")] + (["run"] if (HOME / "runtime" / "paperclip" / "instances" / "news-v1" / "config.json").exists() else ["onboard", "--yes", "--no-install-service"]), f"http://127.0.0.1:{config['paperclip_port']}/api/health"),

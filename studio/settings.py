@@ -4,8 +4,9 @@ from pathlib import Path
 
 CODE = Path(__file__).resolve().parents[1]
 HOME = Path(os.environ.get("NEWS_STUDIO_HOME", Path.home() / "AICompanies" / "ai-news-studio")).resolve()
-PORT = int(os.environ.get("NEWS_STUDIO_PORT", "8787"))
-PAPERCLIP_PORT = int(os.environ.get("NEWS_PAPERCLIP_PORT", "3188"))
+_saved = json.loads((HOME / "company.json").read_text(encoding="utf-8")) if (HOME / "company.json").exists() else {}
+PORT = int(os.environ.get("NEWS_STUDIO_PORT", _saved.get("port", "8787")))
+PAPERCLIP_PORT = int(os.environ.get("NEWS_PAPERCLIP_PORT", _saved.get("paperclip_port", "3188")))
 ROLES = {
     "news-manager": ("公司运营总监", "安排任务、控制预算、记录交接。无权批准业务。"),
     "news-editor": ("新闻选题编辑", "真实检索，每次提供8至12个候选题，区分发布时间和检索时间。"),

@@ -35,6 +35,7 @@ def backup():
         for p in (HOME / "data").glob("*.json"):
             shutil.copy2(p, stage / "data" / p.name)
         portable = {k: v for k, v in c.items() if k not in ("agents", "paperclip_company_id", "hermes_executable")}
+        portable["daily_discovery_enabled"] = False
         (stage / "company.json").write_text(json.dumps(portable, ensure_ascii=False, indent=2))
         # 任务以Paperclip为唯一正式来源，备份包含完整讨论和状态，不依赖本地看板副本。
         issues = paperclip.api("GET", f"/companies/{c['paperclip_company_id']}/issues?limit=1000")

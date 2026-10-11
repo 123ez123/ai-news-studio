@@ -6,7 +6,8 @@ from .settings import HOME, PAPERCLIP_PORT, ROLES, CODE, read_config
 
 
 def api(method, path, data=None):
-    req = urllib.request.Request(f"http://127.0.0.1:{PAPERCLIP_PORT}/api{path}",
+    port = read_config()["paperclip_port"]
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api{path}",
                                  data=None if data is None else json.dumps(data).encode(), method=method,
                                  headers={"Content-Type": "application/json"})
     try:

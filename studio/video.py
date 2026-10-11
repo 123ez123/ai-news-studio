@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import uuid
 
 from . import db
 from .settings import HOME, CODE, safe_path
@@ -53,7 +54,7 @@ def wrap(text, size):
     return [text[i:i + size] for i in range(0, len(text), size)]
 
 
-def card(title, subtitle, chapter, total, path, source, screenshot=None):
+def card(title, subtitle, chapter, total, path, source, screenshot=None, version=""):
     from PIL import Image, ImageDraw, ImageFont
     w, h = 1920, 1080
     im = Image.new("RGB", (w, h), "#071421")
@@ -66,6 +67,8 @@ def card(title, subtitle, chapter, total, path, source, screenshot=None):
     d.text((1620, 76), f"{chapter + 1:02d} / {total:02d}", font=fonts[32], fill="#9cacc3")
     for i, line in enumerate(wrap(title, 22)):
         d.text((100, 190 + i * 94), line, font=fonts[80], fill="white")
+    if version:
+        d.text((105, 310), version + "  ·  依据原始来源，实测边界见旁白", font=fonts[32], fill="#a9bacb")
     # 新闻镜头以原创信息图呈现，网页截图只在内部测试有明确标记时使用。
     if screenshot and Path(screenshot).exists():
         shot = Image.open(screenshot).convert("RGB")
@@ -86,7 +89,9 @@ def card(title, subtitle, chapter, total, path, source, screenshot=None):
     for n, line in enumerate(lines[:2]):
         width = d.textlength(line, font=fonts[50])
         d.text(((w - width) / 2, 890 + n * 60), line, font=fonts[50], fill="white")
-    d.text((100, 765 if not screenshot else 830), "来源：" + source.replace("https://", "")[:94], font=fonts[26], fill="#89a4c0")
+    sources = source if isinstance(source, list) else [source]
+    for index, url in enumerate(sources[:2]):
+        d.text((100, 745 + index * 39), "来源：" + url.replace("https://", "")[:105], font=fonts[26], fill="#89a4c0")
     d.rectangle((0, 1069, int(w * (chapter + 1) / total), 1080), fill="#60dab6")
     im.save(path)
 
@@ -122,10 +127,16 @@ def produce(job):
     script = db.load(job, "script")
     segments = script["segments"]
     root = safe_path(job + "/video")
+    if root.exists() and any(root.iterdir()):
+        # 每次返工保留整套旧MP4、声音、字幕和质检，避免新渲染覆盖实际验收证据。
+        previous = root.with_name("video-previous-" + uuid.uuid4().hex[:8])
+        shutil.move(str(root), str(previous))
+        db.event(job, "news-video-editor", "video_archived", {"previous_path": str(previous)})
     root.mkdir(parents=True, exist_ok=True)
     log = root / "render.log"
     research = db.load(job, "raw_research")
     source_url = research["release"]["html_url"]
+    materials = {x["segment"]: x for x in db.load(job, "materials")["shots"]}
     screenshot = root / "official-release.png"
     shot_status = "missing"
     from scripts.manage import node
@@ -139,6 +150,12 @@ def produce(job):
     clips = []
     provider = ""
     for chapter, seg in enumerate(segments):
+        material = materials.get(chapter)
+        if material is None:
+            raise ValueError("批准稿的素材对应关系缺失，不能用统一来源顶替")
+        sources = list(dict.fromkeys([material["source_url"], *seg.get("source_urls", [])]))
+        if not all(isinstance(url, str) and url.startswith("https://") for url in sources):
+            raise ValueError("素材来源必须是已记录的公开HTTPS来源")
         for text in phrases(seg["text"]):
             ident = f"{len(timeline):03d}"
             audio = root / f"voice-{ident}.wav"
@@ -148,15 +165,17 @@ def produce(job):
             frames = math.ceil(duration * 24)
             actual = frames / 24
             image = root / f"card-{ident}.png"
-            use_shot = str(screenshot) if row["mode"] == "test" and screenshot.exists() and chapter == 1 else None
-            card(seg.get("title", script["title"]), text, chapter, len(segments), image, source_url, use_shot)
+            # 只有素材方案明确要求内部截图才采用；自制方案不能被渲染器擅自换成未清权截图。
+            use_shot = str(screenshot) if row["mode"] == "test" and screenshot.exists() and material["rights"] == "review_required" and material["source_url"] == source_url else None
+            card(seg.get("title", script["title"]), text, chapter, len(segments), image, sources, use_shot, research["release"]["tag_name"])
             clip = root / f"clip-{ident}.mp4"
             command(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-loop", "1", "-framerate", "24", "-i", str(image),
                      "-i", str(audio), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", "24",
                      "-c:a", "aac", "-b:a", "160k", "-af", "apad", "-t", str(actual), "-movflags", "+faststart", str(clip)], log)
             clips.append(clip)
             timeline.append({"index": len(timeline), "segment": chapter, "start": current, "end": current + actual,
-                             "text": text, "audio": audio.name, "image": image.name, "source_url": source_url,
+                             "text": text, "audio": audio.name, "image": image.name,
+                             "source_url": sources[0], "source_urls": sources,
                              "rights": "internal_review_only" if use_shot else "owned_graphic", "frames": frames})
             current += actual
     listing = root / "concat.txt"
@@ -168,12 +187,20 @@ def produce(job):
                                                   "shots": timeline, "source_screenshot": shot_status}, ensure_ascii=False, indent=2))
     (root / "subtitles.srt").write_text("\n\n".join(f"{x['index'] + 1}\n{srt_time(x['start'])} --> {srt_time(x['end'])}\n{x['text']}" for x in timeline))
     (root / "script.txt").write_text("\n\n".join(s["text"] for s in segments))
+    shutil.copy2(root / "card-000.png", root / "cover.png")
+    db.save(job, "news-video-editor", "publication_package", {
+        "title": script["title"], "description": "中文AI配音资讯测试。官方声明、社区样本和节目判断分开说明；未公开视频。\n\n来源：\n" + "\n".join(dict.fromkeys(url for item in timeline for url in item["source_urls"])),
+        "cover_relative": str((root / "cover.png").relative_to(HOME / "data" / "artifacts")),
+        "video_relative": str(video.relative_to(HOME / "data" / "artifacts")), "uploaded": False,
+        "mode": row["mode"], "requires_youtube_oauth": True,
+        "rights_cleared_for_used_graphics": all(x["rights"] == "owned_graphic" for x in timeline)})
     report = technical_qc(video, timeline)
     report.update(video_relative=str(video.relative_to(HOME / "data" / "artifacts")), video_path=str(video),
                   timeline_path=str(root / "timeline.json"), tts_provider=provider, source_screenshot=shot_status,
                   sha256=hashlib.sha256(video.read_bytes()).hexdigest(),
                   public_rights_cleared=all(x["rights"] == "owned_graphic" for x in timeline),
-                  limitations=["已做逐句时间对齐；未使用ASR复核发音", "QC员工未直接听音频；老板仍需观看", "官方截图仅供内部审阅，不能直接公开发布"])
+                  screenshot_used_in_video=any(x["rights"] == "internal_review_only" for x in timeline),
+                  limitations=["已做逐句时间对齐；未使用ASR复核发音", "QC员工未直接听音频；老板仍需观看", "检索截图独立留作内部审阅；实际成片素材权利以时间线为准"])
     (root / "technical-qc.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     return report
 
