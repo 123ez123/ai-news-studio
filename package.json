@@ -1,0 +1,25 @@
+{
+  "name": "ai-news-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "独立 Hermes AI 资讯媒体公司",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "paperclip": "paperclipai",
+    "test": "python3 -m unittest discover -s tests -v"
+  },
+  "dependencies": {
+    "paperclipai": "2026.1005.0"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "1.14.6",
+    "svix": {
+      "uuid": "11.1.1"
+    }
+  }
+}

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Paperclip 专用入口，不允许员工选别的身份或取得老板凭证。"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from studio import db
+from studio.settings import HOME, CODE, ROLES
+
+
+def main():
+    employee = os.environ.get("NEWS_EMPLOYEE", "")
+    if employee not in ROLES:
+        raise PermissionError("必须指定独立 news- 员工")
+    profile = HOME / "hermes" / "profiles" / employee
+    if os.environ.get("HERMES_HOME") != str(profile):
+        raise PermissionError("Profile 不匹配，拒绝默认员工回退")
+    with db.connect() as c:
+        run = c.execute("SELECT * FROM runs WHERE employee=? AND status='running' ORDER BY rowid DESC LIMIT 1", (employee,)).fetchone()
+        if run is None:
+            raise PermissionError("无经过公司调度的任务，拒绝执行")
+        token = secrets.token_urlsafe(32)
+        c.execute("INSERT INTO capabilities VALUES(?,?,?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), run['job'], employee, run['id'], time.time() + 270))
+    config = json.loads((profile / "config.yaml").read_text())
+    config["toolsets"] = ["news"]
+    config["platform_toolsets"] = {"cli": ["news"]}
+    config["mcp_servers"]["news"]["protocol"] = "legacy"
+    config["mcp_servers"]["news"]["env"]["NEWS_CAPABILITY"] = token
+    (profile / "config.yaml").write_text(json.dumps(config, ensure_ascii=False, indent=2))
+    args = [a for a in sys.argv[1:] if a != "--yolo"]
+    if any(a in args for a in ("--profile", "-p", "--ignore-rules", "--safe-mode", "--ignore-user-config")):
+        raise PermissionError("不允许替换公司身份或关闭身份指令")
+    args = ["--usage-file", str(profile / "usage.json")] + args + ["--run-budget", "210"]
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "WINDIR")}
+    env.update(HERMES_HOME=str(profile), HERMES_MAX_TOKENS="2400", HERMES_SKIP_BUNDLED_SKILLS="1",
+               HERMES_EPHEMERAL_SYSTEM_PROMPT=(profile / "SOUL.md").read_text(),
+               NEWS_STUDIO_HOME=str(HOME), NEWS_STUDIO_PORT=str(config["mcp_servers"]["news"]["env"]["NEWS_STUDIO_PORT"]))
+    executable = json.loads((HOME / "company.json").read_text())["hermes_executable"]
+    command = [executable] + args
+    isolation = "application-tools-only"
+    if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
+        # macOS 对员工进程增加文件权限限制：旧 Hermes 配置、别的公司及本公司老板数据库均不可读。
+        reads = ["/System", "/Library", "/usr", "/bin", "/sbin", "/opt", "/dev", "/private/etc", "/private/var/db", "/Applications",
+                 str(Path.home() / ".hermes" / "hermes-agent"), str(CODE), str(profile), str(HOME / "workspaces" / employee),
+                 str(Path.home() / ".local" / "bin"), str(Path.home() / ".local" / "share" / "uv"), str(Path.home() / ".cache" / "uv"), "/private/tmp"]
+        # 允许系统运行依赖，逐项禁止旧Hermes私有目录、其他员工及业务/老板数据。
+        # 这不是整台电脑的最小权限容器；可调用工具另由任务凭证白名单约束。
+        policy = '(version 1)\n(allow default)\n'
+        protected = [HOME / "data", HOME / "runtime"]
+        old_root = Path.home() / ".hermes"
+        protected += [x for x in old_root.iterdir() if x.name != "hermes-agent"]
+        protected += [x for x in (HOME / "hermes" / "profiles").iterdir() if x != profile]
+        protected += [x for x in HOME.parent.iterdir() if x != HOME]
+        for p in protected:
+            policy += f'(deny file-read* file-write* (subpath {json.dumps(str(p))}))\n'
+        policy += f'(deny file-write* (subpath {json.dumps(str(CODE))}))\n'
+        policy_file = profile / "employee.sb"
+        policy_file.write_text(policy)
+        command = ["/usr/bin/sandbox-exec", "-f", str(policy_file)] + command
+        isolation = "macOS-sandbox-exec+scoped-tools"
+    db.event(run["job"], employee, "identity", {"profile": str(profile), "issue_id": run["issue_id"],
+                                              "run_id": run["id"], "isolation": isolation, "default_profile_used": False})
+    try:
+        result = subprocess.run(command, env=env, cwd=HOME / "workspaces" / employee, timeout=235)
+        return result.returncode
+    finally:
+        config["mcp_servers"]["news"]["env"]["NEWS_CAPABILITY"] = "EXPIRED"
+        (profile / "config.yaml").write_text(json.dumps(config, ensure_ascii=False, indent=2))
+        with db.connect() as c:
+            c.execute("DELETE FROM capabilities WHERE run_id=?", (run["id"],))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

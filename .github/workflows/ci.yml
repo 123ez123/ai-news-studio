@@ -1,0 +1,45 @@
+name: 公司离线验收
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      NEWS_STUDIO_HOME: ${{ runner.temp }}/news-test-company
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+          cache: npm
+      - run: python -m pip install --index-url https://pypi.org/simple -r requirements.lock
+      - run: python -m compileall -q studio scripts tests
+      - name: Linux真实剪辑组件依赖
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-cjk
+      - run: python -m unittest discover -s tests -v
+      - run: python scripts/secret_scan.py
+      - name: 锁定依赖与安全公告
+        if: runner.os == 'Linux'
+        run: npm ci --ignore-scripts && npm audit --audit-level=moderate
+      - name: 官方Gitleaks检查全部Git历史
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/gitleaks_8.30.1_linux_x64.tar.gz
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt -o /tmp/gitleaks_checksums.txt
+          cd /tmp
+          rg 'gitleaks_8.30.1_linux_x64.tar.gz' gitleaks_checksums.txt | sha256sum -c -
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          /tmp/gitleaks git --redact --no-banner .
