@@ -64,7 +64,9 @@ class HttpTests(unittest.TestCase):
 class CompanyProcessTests(unittest.TestCase):
     def test_shared_code_path_is_not_process_ownership(self):
         from scripts import manage
-        with patch.object(manage, "HOME", Path("/tmp/company-a")):
-            self.assertFalse(manage.process_belongs_to_company("python shared-code/studio/server.py NEWS_STUDIO_HOME=/tmp/company-b"))
-            self.assertFalse(manage.process_belongs_to_company("python NEWS_STUDIO_HOME=/tmp/company-a-copy"))
-            self.assertTrue(manage.process_belongs_to_company("python NEWS_STUDIO_HOME=/tmp/company-a PATH=fixture"))
+        home = Path(tempfile.gettempdir()) / "company-a"
+        other = home.with_name("company-b")
+        with patch.object(manage, "HOME", home):
+            self.assertFalse(manage.process_belongs_to_company(f"python shared-code/studio/server.py NEWS_STUDIO_HOME={other}"))
+            self.assertFalse(manage.process_belongs_to_company(f"python NEWS_STUDIO_HOME={home}-copy"))
+            self.assertTrue(manage.process_belongs_to_company(f"python NEWS_STUDIO_HOME={home} PATH=fixture"))

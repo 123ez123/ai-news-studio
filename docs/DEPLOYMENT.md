@@ -12,6 +12,8 @@
 
 仓库内 `python bootstrap.py setup` 会检查环境、创建独立venv、安装锁定的Python/npm依赖和独立Chromium，运行离线测试。若本机Python的TLS证书链不能访问PyPI，安装器只从官方PyPI查询轮子，并用系统curl下载，核对官方SHA256后离线安装；不会使用镜像站或关闭TLS验证。
 
+所有管理动作也接受 `--home 公司目录`、`--port 后台端口`、`--paperclip-port 看板端口`，可代替逐个设置环境变量。路径在导入公司配置前确定。
+
 Hermes、Python、Git、Node>=24.11、FFmpeg需要可用；doctor会报告缺失项目。缺少系统运行时的全新机器尚未实测自动补齐，后续Codex应只通过官方发行或已有系统包管理器补齐，再继续setup，不能要求老板在技术栈之间选择。Windows/Linux的完整中文视频生产还需要授权Piper声音。
 
 ## 恢复到新电脑

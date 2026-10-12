@@ -6,10 +6,17 @@ import tempfile
 import unittest
 
 from studio.video import phrases, srt_time, probe, command
+from unittest.mock import patch
+from studio import video
 from studio.research import fetch
 
 
 class MediaTests(unittest.TestCase):
+    def test_system_voice_cannot_enter_production_video(self):
+        with patch.object(video.sys, "platform", "darwin"), patch.object(video.shutil, "which", return_value="say"), patch.dict(video.os.environ, {"NEWS_TTS_ENGINE": "system"}), patch.object(video, "command") as command_mock:
+            with self.assertRaises(PermissionError):
+                video.tts("正式节目", Path("unused.wav"), None, "production")
+            command_mock.assert_not_called()
     def test_subtitle_chunks_preserve_narration(self):
         text = "官方发布了更新。这是官方声明，不能当成全部功能都经过实测。我们保留原始来源！"
         self.assertEqual("".join(phrases(text)), text)

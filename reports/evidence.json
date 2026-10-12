@@ -67,13 +67,16 @@
       "tts_provider": "macOS Tingting offline",
       "source_screenshot": "captured_internal_review_only",
       "sha256": "209e6d979d3cdafedb65c9f2e0099e8fee257bbd8d2a6cfd5f90373020c53536",
-      "public_rights_cleared": true,
+      "public_rights_cleared": false,
       "screenshot_used_in_video": false,
       "limitations": [
         "已做逐句时间对齐；未使用ASR复核发音",
         "QC员工未直接听音频；老板仍需观看",
         "检索截图独立留作内部审阅；实际成片素材权利以时间线为准"
-      ]
+      ],
+      "graphics_rights_cleared": true,
+      "voice_rights": "personal_noncommercial_only",
+      "voice_license_source": "https://www.apple.com/legal/sla/docs/macOSTahoe.pdf#page=3"
     },
     "tested_employees": [
       "news-analytics",
@@ -104,8 +107,8 @@
       }
     ],
     "approvals": 3,
-    "events": 133,
-    "artifacts": 40,
+    "events": 134,
+    "artifacts": 41,
     "discussion_count": 20,
     "employees": 9,
     "paperclip_tasks": 14,
@@ -113,7 +116,7 @@
     "videos": {
       "data/artifacts/1090633c911f4e34/video/ai-news-test.mp4": "209e6d979d3cdafedb65c9f2e0099e8fee257bbd8d2a6cfd5f90373020c53536"
     },
-    "checked_at": "2026-10-11T23:34:29.423518+00:00"
+    "checked_at": "2026-10-11T23:58:20.805565+00:00"
   },
   "browser-verification.json": {
     "browser": "installed Chrome, temporary profile",

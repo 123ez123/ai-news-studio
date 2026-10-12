@@ -35,6 +35,8 @@
 
 视频QC局限：时间线按同句原文和真实音频时长绑定，未使用ASR验证发音；QC模型没有直接听音轨。新闻模型未在本机升级或实测，不把官方修复说明写成实测性能。
 
+音轨许可：[macOS Tahoe第2.F节](https://www.apple.com/legal/sla/docs/macOSTahoe.pdf#page=3)将系统声音限于个人非商业用途。本次成片只保留为个人本机预览；原创画面许可已核验，音轨未获公开视频/商用许可。`public_rights_cleared=false`，程序拒绝正式节目沿用Tingting。正式频道还需要经许可核验的声音。
+
 ## 运行、隔离和可恢复性
 
 公司目录 `~/AICompanies/ai-news-studio`；源码目录 `~/Documents/ChatGPT/New project/ai-news-studio`。双击启动公司/打开公司/停止公司/备份公司/环境检查即可。日常选题、稿件、成片由老板在中文工作台批准或退回；批准自动继续到下一闸门。正式任务状态仅在Paperclip，SQLite保存节目阶段和审批，不另起Hermes Kanban。
@@ -53,14 +55,14 @@ macOS进程文件限制实际拒绝旧Hermes私有配置、同事Profile、老�
 
 仓库：[123ez123/ai-news-studio](https://github.com/123ez123/ai-news-studio)，gh实际核实为PRIVATE。无force push。代码、九岗位模板、MCP、搜索/截图、视频、QC、分析、迁移、锁文件、CI和中文说明均进入Git；真实业务数据库、模型/OAuth登录、Cookie、老板令牌、视频和缓存不入Git。
 
-本机38项离线测试通过，覆盖真实HTTP权限、三道闸门、重放、返工、派发预算并发、配置模板、迁移、公司边界、恢复中断、加密篡改拒绝、路径越界和FFmpeg组件。CI运行Linux/Windows同类无账号测试、编译、锁依赖、npm audit、敏感文件检查和全历史官方Gitleaks。已核实[前一版CI通过](https://github.com/123ez123/ai-news-studio/actions/runs/38182619158)；最终提交的实际状态由Actions和本机delivery.json记录。CI不会调用真实模型或公开视频。
+本机39项离线测试通过，覆盖真实HTTP权限、三道闸门、重放、返工、派发预算并发、配置模板、迁移、公司边界、恢复中断、加密篡改拒绝、路径越界、声音许可阻断和FFmpeg组件。CI运行Linux/Windows同类无账号测试、编译、锁依赖、npm audit、敏感文件检查和全历史官方Gitleaks。已核实[前一版CI通过](https://github.com/123ez123/ai-news-studio/actions/runs/38182619158)；中间新增备份测试发现Windows连接关闭和路径格式问题，已根据实际日志修复。最终提交的实际状态由main分支Actions和本机delivery.json记录。CI不会调用真实模型或公开视频。
 
-已从私有GitHub克隆到干净 `/private/tmp/ai-news-studio-reproduce-20261012`，重新创建隔离依赖并通过此前28项测试；最后代码修改还需在同一干净克隆更新并重新执行38项测试，最终记录由delivery.json保留。不能把这项尚待最终重复的检查写成已完成。
+已从私有GitHub重新克隆到干净 `/private/tmp/ai-news-studio-final-reproduce-20261012`，重新创建隔离依赖、安装锁定npm依赖并通过38项测试（代码a3ec195）。最终版本另含声音许可保护、跨平台备份修复、无需环境变量的公司目录参数；最终39项复测及干净部署记录由本机delivery.json和验收报告保留。
 
 ## 成本、缺口和下一步
 
 本节目额度账本记23次员工派发，包含失败尝试和必要补测；每派发主循环最多8次模型往返。并发2、240秒超时、单节目24次、每日40次上限。它不是完整token/人民币账单。未开通新收费模型、配音、云服务器或付费升级；用现有Codex订阅额度、本机配音剪辑及GitHub既有Actions额度。没有完整外部账单，无法核实总货币成本；Paperclip显示$0仅表示适配器未上报货币计费。
 
-客观未完成：YouTube本人OAuth、真实上传、24h/72h/7d真实数据；更广新闻和社区覆盖；成熟产品演示素材库、可视化替换素材、ASR及视听QC；Windows/Linux授权中文声音及整套部署；跨物理电脑迁移；安全远程访问；系统开机自启。休眠时公司不会工作。每天9点自动选题可以启用，只生成候选并停在老板审批。
+客观未完成：YouTube本人OAuth、真实上传、24h/72h/7d真实数据；正式节目已授权配音；更广新闻和社区覆盖；成熟产品演示素材库、可视化替换素材、ASR及视听QC；Windows/Linux授权中文声音及整套部署；跨物理电脑迁移；安全远程访问；系统开机自启。休眠时公司不会工作。主公司已启用每天9点自动选题，只生成候选并停在老板审批；恢复及空白测试公司默认关闭。
 
 下阶段优先三件事：扩展官方新闻/论文及真实社区来源；提升片段画面、配音和独立视听QC；取得老板YouTube授权后接入官方接口和真实数据。各开源许可、AGPL和Remotion商业限制见[第三方记录](../docs/THIRD_PARTY.md)。

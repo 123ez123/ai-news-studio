@@ -14,6 +14,13 @@ import urllib.request
 import webbrowser
 
 CODE = Path(__file__).resolve().parents[1]
+# 公司路径在导入配置之前确定；避免老板或部署脚本逐个设置环境变量。
+for option, env_name in [("--home", "NEWS_STUDIO_HOME"), ("--port", "NEWS_STUDIO_PORT"), ("--paperclip-port", "NEWS_PAPERCLIP_PORT")]:
+    if option in sys.argv:
+        index = sys.argv.index(option)
+        if index + 1 >= len(sys.argv):
+            raise SystemExit(option + " 缺少参数")
+        os.environ[env_name] = sys.argv[index + 1]
 _venv_python = CODE / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 if _venv_python.exists() and Path(sys.prefix).resolve() != (CODE / ".venv").resolve() and (len(sys.argv) < 2 or sys.argv[1] not in ("setup", "doctor")):
     os.execv(str(_venv_python), [str(_venv_python), str(Path(__file__).resolve()), *sys.argv[1:]])
@@ -239,13 +246,16 @@ def open_dashboard():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["doctor", "init", "setup", "start", "stop", "open", "provision", "backup", "restore", "import-archive", "verify-old", "empty-company", "e2e", "enable-daily", "archive", "inspect", "sandbox-test", "profile-check", "verify-runtime", "browser-check", "feedback-recheck", "rebuild-video", "requeue"])
+    parser.add_argument("action", choices=["doctor", "init", "setup", "start", "stop", "open", "provision", "backup", "restore", "import-archive", "verify-old", "empty-company", "e2e", "enable-daily", "archive", "inspect", "sandbox-test", "profile-check", "verify-runtime", "browser-check", "feedback-recheck", "rebuild-video", "annotate-test-license", "deliver", "requeue"])
     parser.add_argument("--share-existing-model-login", action="store_true")
     parser.add_argument("--destination")
     parser.add_argument("--file")
     parser.add_argument("--key-file")
     parser.add_argument("--job")
     parser.add_argument("--stage")
+    parser.add_argument("--home")
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--paperclip-port", type=int)
     args = parser.parse_args()
     if args.action == "doctor":
         doctor()
@@ -343,6 +353,59 @@ def main():
         print("分析师会话持久化和下一期反馈读取补测完成")
     elif args.action == "browser-check":
         subprocess.run([node(), str(CODE / "scripts/browser_check.cjs")], env={**os.environ, "NEWS_STUDIO_HOME": str(HOME)}, check=True)
+    elif args.action == "annotate-test-license":
+        from studio import db
+        from studio.settings import safe_path
+        if db.get_job(args.job)["mode"] != "test":
+            raise PermissionError("该维护动作只标记已有测试成片的许可，不能批准或修改正式节目")
+        report = db.load(args.job, "video_qc")
+        report.update(public_rights_cleared=False, graphics_rights_cleared=True, voice_rights="personal_noncommercial_only",
+                      voice_license_source="https://www.apple.com/legal/sla/docs/macOSTahoe.pdf#page=3")
+        db.save(args.job, "system", "video_qc", report)
+        safe_path(args.job + "/video/technical-qc.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        acceptance = HOME / "data/acceptance.json"
+        if acceptance.exists():
+            result = json.loads(acceptance.read_text()); result["video"] = report
+            acceptance.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        print("测试片技术质检结果保留，明确标为个人本机预览，未批准公开或商用")
+    elif args.action == "deliver":
+        from studio import db
+        facts = json.loads(Path(args.file).read_text())
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=CODE, text=True).strip()
+        # 最后交付必须对应同一代码版本，失败或未结束的CI不能被写成成功。
+        if facts["remote_sha"] != sha or not facts["github_private"] or facts["ci"]["headSha"] != sha or facts["ci"]["conclusion"] != "success" or facts["reproduce"]["commit"] != sha or not facts["reproduce"]["passed"]:
+            raise RuntimeError("交付证据不足或代码版本不一致")
+        facts["local_sha"] = sha
+        facts["runtime"] = json.loads((HOME / "data/runtime-verification.json").read_text())
+        facts["backup"] = json.loads((HOME / "data/backup-report.json").read_text())
+        facts["old_hermes"] = json.loads((HOME / "data/old-hermes-verification.json").read_text())
+        facts["delivered_at"] = db.now()
+        (HOME / "data/delivery.json").write_text(json.dumps(facts, ensure_ascii=False, indent=2))
+        top = f"""# 最终交付核验
+
+1. 公司：本机V1核心内测闭环已跑通，真实频道运营未接通。
+2. 员工：九个独立news-身份均真实执行；逐岗位能力仍可优化。
+3. 协作：20条员工讨论、14正式任务、63条任务评论；后台可查看。
+4. 真实/模拟：新闻、调查、写稿、配音、剪辑、QC真实执行；发布仅dry-run，频道数据明确模拟。
+5. 视频：{HOME}/data/artifacts/1090633c911f4e34/video/ai-news-test.mp4；85.6秒1080p24fps，个人本机测试配音，不可直接商用。
+6. 后台：http://127.0.0.1:8787；Paperclip：http://127.0.0.1:3188。
+7. 日常：公司目录内双击启动公司/打开公司/停止公司；已启用本机运行时每日9点选题，审批仍由老板决定。
+8. 旧Hermes：31个受保护文件哈希未变，默认Profile和微信服务未修改；新文件只在公司及项目独立目录。
+9. 私有仓库：{facts['github_url']}，已验证PRIVATE。
+10. 最后推送SHA：{sha}，与本地及干净克隆一致。
+11. GitHub Actions：通过，{facts['ci']['url']}；本机及干净克隆39项离线测试通过。
+12. 换电脑：私有仓库代码可继续开发；恢复公司用加密备份和单独密钥，再本机重新登录。已验证本机新目录恢复及独立部署，不声明跨物理电脑完整验证。
+13. 未完成：YouTube本人授权、真实上传及真实运营数据、商用配音授权、丰富素材与视听QC、Windows完整视频部署、远程访问和开机自启。
+14. 成本：未开通新收费服务；现有Codex额度消耗23次员工派发，货币成本无法凭当前日志核实。后续模型、授权声音、存储和GitHub超额额度可能收费。
+15. 下一步：扩展新闻/社区来源；提升素材与视听QC；接通已授权声音和YouTube官方接口及真实数据。
+
+最终证据JSON：{HOME}/data/delivery.json。以下为详细业务验收记录。
+
+"""
+        detail = (CODE / "reports/ACCEPTANCE.md").read_text()
+        detail = detail.replace("](../docs/", "](" + str(CODE / "docs") + "/")
+        (HOME / "验收报告.md").write_text(top + detail)
+        print("已生成最终验收报告：", HOME / "验收报告.md")
     elif args.action == "rebuild-video":
         from studio import db, video
         from studio.settings import safe_path

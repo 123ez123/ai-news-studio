@@ -1,4 +1,5 @@
 import hashlib
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -28,9 +29,11 @@ def backup():
         stage = Path(temp)
         (stage / "data").mkdir()
         with db.connect() as source:
-            with sqlite3.connect(stage / "data" / "workflow.db") as target:
+            # sqlite3连接的with只提交事务，不关闭文件；Windows必须显式关闭才能移动/清理备份。
+            with contextlib.closing(sqlite3.connect(stage / "data" / "workflow.db")) as target:
                 source.backup(target)
                 target.execute("DELETE FROM capabilities")
+                target.commit()
         shutil.copytree(HOME / "data" / "artifacts", stage / "data" / "artifacts")
         for p in (HOME / "data").glob("*.json"):
             shutil.copy2(p, stage / "data" / p.name)
@@ -64,11 +67,9 @@ def backup():
             (dst / "config.template.json").write_text(json.dumps(conf, ensure_ascii=False, indent=2))
             state = src / "state.db"
             if state.exists():
-                source = sqlite3.connect(state)
-                target = sqlite3.connect(dst / "state.db")
-                source.backup(target)
-                target.close(); source.close()
-        manifest = {str(p.relative_to(stage)): hashlib.sha256(p.read_bytes()).hexdigest() for p in stage.rglob("*") if p.is_file()}
+                with contextlib.closing(sqlite3.connect(state)) as source, contextlib.closing(sqlite3.connect(dst / "state.db")) as target:
+                    source.backup(target)
+        manifest = {p.relative_to(stage).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in stage.rglob("*") if p.is_file()}
         (stage / "manifest.json").write_text(json.dumps({"format": 1, "created": db.now(), "files": manifest,
                                                       "fidelity": "任务、讨论、审批、记忆、产物可恢复；凭据和活跃工具连接不迁移"}, ensure_ascii=False, indent=2))
         raw = io.BytesIO()

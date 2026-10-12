@@ -96,15 +96,20 @@ def card(title, subtitle, chapter, total, path, source, screenshot=None, version
     im.save(path)
 
 
-def tts(text, path, log):
-    if sys.platform == "darwin" and shutil.which("say"):
-        raw = path.with_suffix(".aiff")
-        command(["say", "-v", "Tingting", "-r", "250", "-o", str(raw), text], log)
-        provider = "macOS Tingting offline"
-    elif os.environ.get("NEWS_TTS_ENGINE") == "piper" and shutil.which("piper") and os.environ.get("NEWS_PIPER_MODEL"):
+def tts(text, path, log, mode="test"):
+    if os.environ.get("NEWS_TTS_ENGINE") == "piper" and shutil.which("piper") and os.environ.get("NEWS_PIPER_MODEL"):
+        if mode != "test" and os.environ.get("NEWS_PIPER_LICENSE_CONFIRMED") != "1":
+            raise PermissionError("正式节目需核验Piper声音模型许可证，不把库许可当作声音模型许可")
         raw = path.with_name(path.stem + "-raw.wav")
         subprocess.run(["piper", "--model", os.environ["NEWS_PIPER_MODEL"], "--output_file", str(raw)], input=text, text=True, check=True, timeout=120)
         provider = "local Piper explicitly configured"
+    elif sys.platform == "darwin" and shutil.which("say"):
+        # Apple系统声音仅供个人非商业项目，不能因为画面自制就认定整条视频可以发布。
+        if mode != "test":
+            raise PermissionError("Apple系统声音仅用于本机个人测试；正式视频请配置已核验许可的声音")
+        raw = path.with_suffix(".aiff")
+        command(["say", "-v", "Tingting", "-r", "250", "-o", str(raw), text], log)
+        provider = "macOS Tingting offline"
     else:
         raise RuntimeError("本机无已配置的中文离线配音；其他系统需要配置Piper模型，禁止自动调用收费配音")
     command(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw), "-af", "apad=pad_dur=0.18", "-ar", "48000", "-ac", "1", str(path)], log)
@@ -159,7 +164,7 @@ def produce(job):
         for text in phrases(seg["text"]):
             ident = f"{len(timeline):03d}"
             audio = root / f"voice-{ident}.wav"
-            provider = tts(text, audio, log)
+            provider = tts(text, audio, log, row["mode"])
             duration = float(probe(audio)["format"]["duration"])
             # 每句单独合成，字幕使用同一句文本和真实音频时长；无需猜测整段对白的边界。
             frames = math.ceil(duration * 24)
@@ -190,15 +195,18 @@ def produce(job):
     shutil.copy2(root / "card-000.png", root / "cover.png")
     db.save(job, "news-video-editor", "publication_package", {
         "title": script["title"], "description": "中文AI配音资讯测试。官方声明、社区样本和节目判断分开说明；未公开视频。\n\n来源：\n" + "\n".join(dict.fromkeys(url for item in timeline for url in item["source_urls"])),
-        "cover_relative": str((root / "cover.png").relative_to(HOME / "data" / "artifacts")),
-        "video_relative": str(video.relative_to(HOME / "data" / "artifacts")), "uploaded": False,
+        "cover_relative": (root / "cover.png").relative_to(HOME / "data" / "artifacts").as_posix(),
+        "video_relative": video.relative_to(HOME / "data" / "artifacts").as_posix(), "uploaded": False,
         "mode": row["mode"], "requires_youtube_oauth": True,
+        "voice_rights": "personal_noncommercial_only" if provider == "macOS Tingting offline" else "configured_model_license",
         "rights_cleared_for_used_graphics": all(x["rights"] == "owned_graphic" for x in timeline)})
     report = technical_qc(video, timeline)
-    report.update(video_relative=str(video.relative_to(HOME / "data" / "artifacts")), video_path=str(video),
+    report.update(video_relative=video.relative_to(HOME / "data" / "artifacts").as_posix(), video_path=str(video),
                   timeline_path=str(root / "timeline.json"), tts_provider=provider, source_screenshot=shot_status,
                   sha256=hashlib.sha256(video.read_bytes()).hexdigest(),
-                  public_rights_cleared=all(x["rights"] == "owned_graphic" for x in timeline),
+                  graphics_rights_cleared=all(x["rights"] == "owned_graphic" for x in timeline),
+                  voice_rights="personal_noncommercial_only" if provider == "macOS Tingting offline" else "configured_model_license",
+                  public_rights_cleared=all(x["rights"] == "owned_graphic" for x in timeline) and provider != "macOS Tingting offline" and os.environ.get("NEWS_PIPER_LICENSE_CONFIRMED") == "1",
                   screenshot_used_in_video=any(x["rights"] == "internal_review_only" for x in timeline),
                   limitations=["已做逐句时间对齐；未使用ASR复核发音", "QC员工未直接听音频；老板仍需观看", "检索截图独立留作内部审阅；实际成片素材权利以时间线为准"])
     (root / "technical-qc.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
